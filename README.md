@@ -17,23 +17,42 @@ Core capabilities, as implemented in `src/`:
 
 ## System Architecture & Data Flow
 
+```mermaid
+flowchart LR
+    user(["User's browser"])
+
+    subgraph spa["Geo-360 React SPA"]
+        direction TB
+        app["App.js<br/>BrowserRouter, route '/'"]
+        page["WeatherPage.js<br/>state, 5-min polling, stats"]
+        stats["Stats panel<br/>max / min / avg"]
+        map["MapComponent.js<br/>react-leaflet map"]
+        form["Subscribe form<br/>email + city"]
+        app --> page
+        page --> stats
+        page -->|"weatherData prop"| map
+        page --> form
+    end
+
+    subgraph backend["geo-360-Server (separate repo)<br/>https://www.geo360live.tech"]
+        weatherApi["GET /api/weather<br/>X-API-Key header"]
+        subApi["POST /api/subscribe"]
+    end
+
+    osm[("OpenStreetMap<br/>tile servers")]
+    icons[("Weather icon images<br/>URLs from weather_icons")]
+    host["Azure Web App<br/>geo360live"]
+
+    host -->|"serves static build/"| user
+    user --> app
+    page -->|"on mount + every 300000 ms"| weatherApi
+    weatherApi -->|"JSON: data[ ].attributes"| page
+    form -->|"JSON: email, city"| subApi
+    map -->|"tile.openstreetmap.org/z/x/y.png"| osm
+    map -->|"marker icons"| icons
 ```
-┌──────────────────────────── Browser (React SPA) ─────────────────────────────┐
-│                                                                              │
-│  index.js ─► App (BrowserRouter) ─► "/" ─► WeatherPage                        │
-│                                             │                                │
-│                     ┌───────────────────────┼───────────────────────┐        │
-│                     ▼                       ▼                       ▼        │
-│              Stats panel             MapComponent             Subscribe form │
-│         (client-side max/min/avg)   (react-leaflet map,       (email + city) │
-│                                      markers + popups)                       │
-└─────────────────────┬───────────────────────┬───────────────────────┬────────┘
-                      │ GET /api/weather       │ map tiles             │ POST /api/subscribe
-                      │ (on mount + every 5m)  │                       │
-                      ▼                        ▼                       ▼
-         geo-360-Server REST API     OpenStreetMap tile server   geo-360-Server REST API
-         https://www.geo360live.tech                             https://www.geo360live.tech
-```
+
+The SPA talks only to `geo-360-Server`, OpenStreetMap tiles, and whatever image host the API names in `weather_icons`. It never calls a third-party weather API itself. Where the backend gets its weather data is defined in the `geo-360-Server` repository, not here.
 
 ### Weather data retrieval
 
@@ -81,16 +100,30 @@ All data comes from `geo-360-Server`, which is a separate repository. The backen
 | Other             | `web-vitals` ^2.1.4 (`src/reportWebVitals.js` exists but is not called from `index.js`)           |
 | Dev dependencies  | `@babel/core`, `@babel/preset-env`, `@babel/plugin-proposal-optional-chaining`, `webpack` ^4.42.0 |
 
-### CI/CD
+## Deployment & CI/CD
 
-- **GitHub Actions:** `.github/workflows/main_bk_azure.yml`. On every push to `main`, the workflow:
-  1. Checks out the repo and sets up Node.js 20.x.
-  2. Runs `npm install`.
-  3. Runs `npm run build` with `NODE_OPTIONS=--openssl-legacy-provider`.
-  4. Deploys `./build` to the Azure Web App `geo360live` (slot `production`) using `azure/webapps-deploy@v2`.
+The app is deployed as a static Create React App build (`build/`). The repository has two pipeline definitions.
 
-  It requires the repository secret `AZURE_WEBAPP_PUBLISH_PROFILE`. Tests are not run in this pipeline.
-- **Azure Pipelines:** `azure-pipelines.yml`. Triggered on `main`; runs `npm install` and `npm run build` on `ubuntu-latest`. This pipeline only builds and has no deploy step. It pins Node.js `10.x`, which `react-scripts` 5 does not support.
+```mermaid
+flowchart LR
+    push["git push to main"] --> gha["GitHub Actions<br/>main_bk_azure.yml"]
+    push --> azp["Azure Pipelines<br/>azure-pipelines.yml"]
+    gha --> b1["Node 20.x<br/>npm install, npm run build"] --> deploy["azure/webapps-deploy@v2<br/>app: geo360live, slot: production"]
+    azp --> b2["Node 10.x<br/>npm install, npm run build"] --> nodeploy["Build only<br/>no deploy step"]
+```
+
+| Pipeline | File | Trigger | Steps | Deploys to |
+| --- | --- | --- | --- | --- |
+| GitHub Actions | `.github/workflows/main_bk_azure.yml` | Push to `main` | `actions/checkout@v2`, `actions/setup-node@v2` (Node `20.x`), `npm install`, `npm run build` with `NODE_OPTIONS=--openssl-legacy-provider` | Azure Web App `geo360live`, slot `production`, package `./build` |
+| Azure Pipelines | `azure-pipelines.yml` | Push to `main` | `NodeTool@0` (Node `10.x`), `npm install`, `npm run build` on `ubuntu-latest` | None |
+
+Notes:
+
+- The GitHub Actions deploy step needs the repository secret `AZURE_WEBAPP_PUBLISH_PROFILE`, which is the Azure Web App publish profile.
+- Neither pipeline runs `npm test`.
+- The Azure Pipelines definition pins Node.js `10.x`, which `react-scripts` 5 does not support, so that build is expected to fail until the version is raised.
+- The Render deployment and the `geo360live.tech` custom domain listed under [Related Links](#related-links) are configured outside this repository. No Render or DNS configuration is committed here.
+- The backend (`geo-360-Server`) is deployed separately; see its repository.
 
 ## Project Structure
 
