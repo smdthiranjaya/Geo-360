@@ -1,123 +1,186 @@
-## Student ID : COBSCCOMP4Y222P-033
+# Geo-360 Live
 
-### NodeJS Sever GitHub Link:
-https://github.com/smdthiranjaya/geo-360-Server
+A single-page React application that shows live weather conditions for cities across Sri Lanka on an interactive map. It is the frontend client for the [`geo-360-Server`](https://github.com/smdthiranjaya/geo-360-Server) REST API.
 
-### React WebApp GitHub Link:
-https://github.com/smdthiranjaya/Geo-360
+![Geo-360 Live screenshot](https://github.com/smdthiranjaya/Geo-360/assets/37227365/ff3de2ce-1e39-40eb-b7cf-425e740eb201)
 
-### Backend Server (Heroku) Hosted Link:
-https://www.geo360live.tech
+## Project Overview
 
-### Backend Server (Heroku) Swagger Link:
-https://www.geo360live.tech/api-docs/#/
+Geo-360 Live fetches weather observations from the Geo-360 backend and plots them on a Leaflet map centred on Sri Lanka.
 
-### React WebApp Custom Domains (Render) Hosted Link:
-https://geo360live.tech/
+Core capabilities, as implemented in `src/`:
 
-### React WebApp (Render) Hosted Link:
-https://geo-360-1.onrender.com/
+- **Interactive weather map.** One marker per city, using the weather icon URL returned by the API. Each marker's popup shows the city name, day or night, temperature (°C), humidity (%), air pressure (hPa), wind speed (km/h), weather description and observation time.
+- **Automatic refresh.** Weather data is fetched when the page mounts and again every 5 minutes (`setInterval`, 300 000 ms).
+- **Summary statistics panel.** Max, min and average of temperature, humidity, air pressure and wind speed, computed in the browser from the latest data set.
+- **Email subscription form.** Users enter an email address and pick one of 15 predefined cities to subscribe to weather updates. The form posts to the backend's subscribe endpoint.
 
-### YouTube Video Link:
-https://www.youtube.com/watch?v=HyUKIbl_MlI
+## System Architecture & Data Flow
 
-# Geo-360
+```
+┌──────────────────────────── Browser (React SPA) ─────────────────────────────┐
+│                                                                              │
+│  index.js ─► App (BrowserRouter) ─► "/" ─► WeatherPage                        │
+│                                             │                                │
+│                     ┌───────────────────────┼───────────────────────┐        │
+│                     ▼                       ▼                       ▼        │
+│              Stats panel             MapComponent             Subscribe form │
+│         (client-side max/min/avg)   (react-leaflet map,       (email + city) │
+│                                      markers + popups)                       │
+└─────────────────────┬───────────────────────┬───────────────────────┬────────┘
+                      │ GET /api/weather       │ map tiles             │ POST /api/subscribe
+                      │ (on mount + every 5m)  │                       │
+                      ▼                        ▼                       ▼
+         geo-360-Server REST API     OpenStreetMap tile server   geo-360-Server REST API
+         https://www.geo360live.tech                             https://www.geo360live.tech
+```
 
+### Weather data retrieval
 
-Geo-360 is a React-based application designed to provide users with interactive geographical data visualization. Utilizing React with Leaflet for mapping, and a set of testing libraries for robust development, Geo-360 aims to deliver a seamless user experience in exploring geospatial information.
+1. When `WeatherPage` mounts, a `useEffect` hook calls `fetchWeatherData()` and starts a 5-minute interval. The interval is cleared when the component unmounts.
+2. The request is `GET https://www.geo360live.tech/api/weather` with an `X-API-Key` header.
+3. The response is expected to have the shape `{ data: [{ id, attributes: { ... } }] }`. Each item is mapped to a flat object:
 
-![Artificial intelligence to Enhance Language Skills Presentation in Blue and Purple 3D Modern Style](https://github.com/smdthiranjaya/Geo-360/assets/37227365/2311bfe5-c4c8-4058-85de-6b9969f199b7)
+   | API field (`attributes.*`) | Client field          |
+   | -------------------------- | --------------------- |
+   | `city`                     | `city`                |
+   | `latitude` / `longitude`   | `lat` / `lng`         |
+   | `temperature`              | `temperature`         |
+   | `humidity`                 | `humidity`            |
+   | `air_pressure`             | `airPressure`         |
+   | `wind_speed`               | `wind_speed`          |
+   | `weather_descriptions`     | `weatherDescriptions` |
+   | `observation_time`         | `observationTime`     |
+   | `weather_icons`            | `weatherIcons`        |
+   | `is_day`                   | `isDay`               |
 
-![Screenshot 2567-04-27 at 17 15 52](https://github.com/smdthiranjaya/Geo-360/assets/37227365/ff3de2ce-1e39-40eb-b7cf-425e740eb201)
+4. The mapped array is stored in React state (`weatherData`) and passed to `calculateStats()`, which reduces it to max/min/average values for the stats panel.
+5. Errors from the request are logged to the console. On failure, the previously rendered data is kept.
 
-## INTRODUCTION
+### Map rendering
 
-### Objective
-To develop a single-page application (SPA) and RESTful Web API that provide real-time weather updates (temperature, humidity, air pressure, wind speed) for Sri Lanka, enhancing the current weather information system.
- 
-Scope
-- RESTful API: To serve real-time weather data.
-- SPA: Interactive map displaying live weather data.
-- Data Simulation: Use generated data for system testing.
-- Cloud Deployment: Ensure scalability and accessibility.
-- Security & Testing: Implement security measures and conduct thorough testing.
+`src/components/MapComponent.js` renders a `react-leaflet` `MapContainer` (centre `[7.8731, 80.7718]`, zoom 8, fixed 700×700 px) with an OpenStreetMap `TileLayer`. Each record becomes a `Marker` with a custom `L.Icon` built from the API's `weather_icons` URL and a `Popup` showing that record's readings.
 
-## SYSTEM DESIGN AND ARCHITECTURE
+### Subscription
 
-### Business Requirements
+On submit, the form sends `POST https://www.geo360live.tech/api/subscribe` with the JSON body `{ "email": "...", "city": "..." }`. The result is reported to the user with a browser `alert()`, and the form is cleared on success.
 
-Explores the need for a real-time weather mapping system to improve upon Sri Lanka’s Department of Meteorology’s existing three-hour update cycle, utilizing IoT for live data on temperature, humidity, and air pressure across the island.
+### Backend dependency
 
-### REST API and SPA Design Overview
+All data comes from `geo-360-Server`, which is a separate repository. The backend URL and API key are **hard-coded** in `src/pages/WeatherPage.js` and are not read from environment variables. `package.json` also has a `proxy` field set to `https://www.geo360live.tech/`. Because the code calls absolute URLs, the CRA dev proxy is not used by the current requests.
 
-Details the design principles of a RESTful API and a React-based Single Page Application (SPA) to meet the project's goals, including data flow and user interaction.
+## Tech Stack
 
-### System Architecture and Deployment
+| Area              | Technology                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| UI framework      | React 18 (`react`, `react-dom` ^18.2.0); mounted with the legacy `ReactDOM.render` API            |
+| Routing           | `react-router-dom` ^6.22.3 (single route: `/`)                                                   |
+| Mapping           | `leaflet` ^1.9.4, `react-leaflet` ^4.2.1, OpenStreetMap tiles                                    |
+| Build tooling     | Create React App, `react-scripts` ^5.0.1 (webpack, Babel, ESLint `react-app` config)              |
+| Testing           | Jest via `react-scripts test`, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event` |
+| Other             | `web-vitals` ^2.1.4 (`src/reportWebVitals.js` exists but is not called from `index.js`)           |
+| Dev dependencies  | `@babel/core`, `@babel/preset-env`, `@babel/plugin-proposal-optional-chaining`, `webpack` ^4.42.0 |
 
-Describes the technical architecture encompassing the backend server on Heroku, database integration using Heroku’s PostgreSQL, frontend deployment on Azure, domain management, and use of GitHub Actions for CI/CD.
+### CI/CD
 
-### UML Sequence Diagram for Weather Data Processing
+- **GitHub Actions:** `.github/workflows/main_bk_azure.yml`. On every push to `main`, the workflow:
+  1. Checks out the repo and sets up Node.js 20.x.
+  2. Runs `npm install`.
+  3. Runs `npm run build` with `NODE_OPTIONS=--openssl-legacy-provider`.
+  4. Deploys `./build` to the Azure Web App `geo360live` (slot `production`) using `azure/webapps-deploy@v2`.
 
-<img width="894" alt="Screenshot 2567-04-27 at 17 56 36" src="https://github.com/smdthiranjaya/Geo-360/assets/37227365/94655c5d-4535-49ad-8151-36cd7172003d">
+  It requires the repository secret `AZURE_WEBAPP_PUBLISH_PROFILE`. Tests are not run in this pipeline.
+- **Azure Pipelines:** `azure-pipelines.yml`. Triggered on `main`; runs `npm install` and `npm run build` on `ubuntu-latest`. This pipeline only builds and has no deploy step. It pins Node.js `10.x`, which `react-scripts` 5 does not support.
 
-### Deployment Diagram
- 
-<img width="714" alt="Screenshot 2567-04-27 at 17 55 40" src="https://github.com/smdthiranjaya/Geo-360/assets/37227365/859b92c4-b1af-4f6a-ac52-6ebf4a39149b">
+## Project Structure
 
-## IMPLEMENTATION 
+```
+.
+├── .github/workflows/
+│   └── main_bk_azure.yml      # Build + deploy to Azure Web App on push to main
+├── azure-pipelines.yml        # Azure DevOps build pipeline
+├── public/                    # CRA static assets: index.html, manifest, icons, robots.txt
+├── src/
+│   ├── index.js               # Entry point; renders <App /> into #root
+│   ├── App.js                 # Router with a single "/" route -> WeatherPage
+│   ├── pages/
+│   │   ├── WeatherPage.js     # Data fetching, polling, stats, subscription form
+│   │   └── WeatherPage.css    # Page layout and styling
+│   ├── components/
+│   │   └── MapComponent.js    # Leaflet map, per-city markers and popups
+│   ├── assets/                # logo.png, marker.gif, marker.png
+│   ├── index.css, App.css     # Global styles
+│   ├── setupTests.js          # Registers jest-dom matchers
+│   ├── App.test.js            # Default CRA test (see note below)
+│   └── reportWebVitals.js     # CRA web-vitals helper (not wired up)
+└── package.json
+```
 
-### Weather REST API Details
-Provides specifics on the REST API development with Node.js, including the use of Express, CORS, and other packages for backend functionality, along with Swagger for API documentation.
-Live Map Single Page Application (SPA) Implementation
-Outlines the creation of the React SPA using packages like Leaflet for mapping, detailing how the application consumes the API and presents data dynamically.
-
-### Database and Cloud Integration
-Discusses the use of Heroku's PostgreSQL for data storage and management, and Azure Web App Service for SPA hosting, ensuring a scalable cloud-based environment.
-
-## Getting Started
-
-These instructions will get you a copy of the project up and running on your local machine for development and testing purposes.
+## Local Development Setup
 
 ### Prerequisites
 
-Before you start, ensure you have Node.js and npm installed on your machine. This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+- Node.js 18 or 20 (CI builds with 20.x) and npm
+- Network access to `https://www.geo360live.tech` (backend API) and OpenStreetMap tile servers
 
-### Installation
+### 1. Clone and install
 
-First, clone the repository to your local machine:
+```bash
+git clone https://github.com/smdthiranjaya/Geo-360.git
+cd Geo-360
+npm install
+```
 
-    git clone https://github.com/smdthiranjaya/Geo-360.git
-    cd geo-360
+### 2. Environment variables
 
----
+None. The application reads no `process.env` / `REACT_APP_*` variables, so no `.env` file is needed. The backend base URL and API key are constants in `src/pages/WeatherPage.js`. To point the app at a different backend (for example, a local `geo-360-Server` instance), change the URLs in that file.
 
-Install the necessary packages:
+### 3. Run the development server
 
-    npm install
+```bash
+npm start
+```
 
+Then open http://localhost:3000. The page reloads when you save changes.
 
----
+If `npm start` or `npm run build` fails with `ERR_OSSL_EVP_UNSUPPORTED`, set the same flag that CI uses:
 
-### Running the App
+```bash
+# bash / zsh
+export NODE_OPTIONS=--openssl-legacy-provider
+# PowerShell
+$env:NODE_OPTIONS = "--openssl-legacy-provider"
+```
 
-To run the app in the development mode, use:
+### 4. Production build
 
-     npm start
+```bash
+npm run build
+```
 
+The optimized static output is written to `build/`.
 
----
+### 5. Tests
 
-Open http://localhost:3000 to view it in the browser. The page will reload if you make edits. You will also see any lint errors in the console.
+```bash
+npm test
+```
 
-### Building for Production
+Note: `src/App.test.js` is still the default Create React App test. It looks for a "learn react" link that the app does not render, so it fails as written.
 
-To build the app for production to the build folder, run:
+## Related Links
 
-    npm run build
+| Resource                     | URL                                                    |
+| ---------------------------- | ------------------------------------------------------ |
+| Backend repository           | https://github.com/smdthiranjaya/geo-360-Server        |
+| Backend API                  | https://www.geo360live.tech                            |
+| Backend Swagger docs         | https://www.geo360live.tech/api-docs/#/                |
+| Web app (custom domain)      | https://geo360live.tech/                               |
+| Web app (Render)             | https://geo-360-1.onrender.com/                        |
+| Demo video                   | https://www.youtube.com/watch?v=HyUKIbl_MlI            |
 
+Student ID: COBSCCOMP4Y222P-033
 
----
+## License
 
-### Proxy Configuration
-
-Requests are proxied to the backend server specified in the package.json under the proxy field. Ensure this is set to your backend service URL for development purposes.
+See [LICENSE](LICENSE).
